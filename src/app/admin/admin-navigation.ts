@@ -16,7 +16,7 @@ export type AdminModule =
   | "dashboard"
   | "destinations"
   | "universities"
-  | "courses"
+  // | "courses"
   | "gallery"
   | "enquiries"
   | "media"
@@ -27,7 +27,7 @@ export const adminNavigation: { id: AdminModule; label: string; icon: LucideIcon
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "destinations", label: "Study Destinations", icon: MapPinned },
   { id: "universities", label: "Universities", icon: GraduationCap },
-  { id: "courses", label: "University Courses", icon: BookOpen },
+  // { id: "courses", label: "University Courses", icon: BookOpen },
   { id: "gallery", label: "Gallery", icon: Images },
   { id: "enquiries", label: "Enquiries", icon: ClipboardList },
   { id: "media", label: "Media Library", icon: HardDrive },

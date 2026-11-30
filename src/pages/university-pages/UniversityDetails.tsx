@@ -1,3 +1,4 @@
+import { adaptUniversityDetail } from "@/lib/university-detail-adapter";
 import { mediaUrl } from "@/lib/media-url";
 import React, {
   useEffect,
@@ -47,11 +48,14 @@ const UniversityDetails: React.FC = () => {
   }>();
 
   const {
-    data: university,
+    data: rawUniversity,
     isError,
     isLoading,
     error,
   } = useUniversityBySlug(slug);
+  const university = rawUniversity
+    ? adaptUniversityDetail(rawUniversity)
+    : undefined;
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [currentSlide, setCurrentSlide] = useState(0);
   const [activeTab, setActiveTab] = useState<string>("overview");
@@ -117,7 +121,6 @@ const UniversityDetails: React.FC = () => {
     return <UniversityNotFound />;
   }
 
-  const courses = university?.courses || [];
   const coursesPerPage = 4;
   const totalSlides = Math.ceil(
     (university?.courses?.famous_courses?.length || 0) / coursesPerPage,
@@ -135,7 +138,7 @@ const UniversityDetails: React.FC = () => {
   }
 
   const handleNext = () => {
-    setCurrentSlide((prev) => Math.min(prev + 1, totalSlides - 1));
+    setCurrentSlide((prev) => Math.min(prev + 1, Math.max(0, totalSlides - 1)));
   };
 
   const handlePrev = () => {
@@ -453,7 +456,7 @@ const UniversityDetails: React.FC = () => {
                 data-aos="fade-up"
                 data-aos-anchor-placement="top-bottom"
               >
-                {university?.rankings?.description ? (
+                {university?.intakes?.description ? (
                   <RichText content={university?.intakes?.description} />
                 ) : (
                   "The university offers multiple intakes throughout the year, with the main intakes in September, January, and May."

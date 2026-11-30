@@ -35,7 +35,7 @@ const UniversityHomePage: React.FC = () => {
     isError,
     isLoading,
     error,
-  } = useUniversities(page, selectedCountry);
+  } = useUniversities(page, selectedCountry, searchQuery);
 
   useEffect(() => {
     if (country) setSelectedCountry(country);
@@ -73,13 +73,7 @@ const UniversityHomePage: React.FC = () => {
 
   const totalPages = UNIVERSITIES?.pagination?.pageCount;
 
-  const displayedUniversities = searchQuery
-    ? UNIVERSITIES?.universities?.filter(
-        (uni: University) =>
-          uni?.name?.toLowerCase()?.includes(searchQuery?.toLowerCase()) ||
-          uni?.campus?.toLowerCase()?.includes(searchQuery?.toLowerCase())
-      )
-    : UNIVERSITIES?.universities;
+  const displayedUniversities = UNIVERSITIES?.universities ?? [];
 
   return (
     <main>
