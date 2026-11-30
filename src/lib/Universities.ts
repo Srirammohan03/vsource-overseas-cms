@@ -100,11 +100,23 @@ export interface Tab {
   label: string;
 }
 
-export const fetchExploreUniversities = async (page = 1, country = "All") => {
+export const fetchExploreUniversities = async (
+  page = 1,
+  country = "All",
+  search = "",
+) => {
+  const params = new URLSearchParams({
+    page: page.toString(),
+    country,
+    search,
+  });
+
   const response = await axios.get(
-    `/api/public/universities?page=${page}&country=${encodeURIComponent(country)}`,
+    `/api/public/universities?${params.toString()}`,
   );
+
   const data = response.data;
+
   return {
     ...data,
     universities: (data.universities || []).map((item: any) => ({
@@ -181,14 +193,19 @@ export type ExploreUniversitiesResponse = {
   };
 };
 
-export function useUniversities(page: number, country: string) {
+export function useUniversities(page: number, country: string, search: string) {
   return useQuery<ExploreUniversitiesResponse>({
-    queryKey: ["exploreUni", page, country],
-    queryFn: () => fetchExploreUniversities(page, country),
+    queryKey: ["exploreUni", page, country, search],
+    queryFn: () => fetchExploreUniversities(page, country, search),
     staleTime: 10 * 60 * 1000,
     placeholderData: {
       universities: [],
-      pagination: { page: 1, pageSize: 12, pageCount: 1, total: 0 },
+      pagination: {
+        page: 1,
+        pageSize: 12,
+        pageCount: 1,
+        total: 0,
+      },
     },
   });
 }

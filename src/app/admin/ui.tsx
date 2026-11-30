@@ -1,8 +1,7 @@
 // src\app\admin\ui.tsx
-
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import AdminLayout from "@/app/admin/AdminLayout";
 import {
   adminNavigation,
@@ -16,7 +15,6 @@ import DestinationEditor, {
 import UniversityEditor, {
   UniversityForm,
   blankUniversity,
-  universityFromRecord,
 } from "@/features/cms/components/UniversityEditor";
 import {
   MediaPicker,
@@ -32,6 +30,10 @@ import {
   type OfficeBranch,
   type OfficeGalleryRecord,
 } from "@/features/cms/types/office-gallery";
+import {
+  loadUniversityForEditor,
+  saveUniversityForm,
+} from "@/lib/university-editor-client";
 
 type Module = AdminModule;
 type Row = Record<string, any>;
@@ -41,20 +43,6 @@ type OfficeGalleryForm = {
   area: OfficeArea;
   media: MediaAsset[];
   status: "DRAFT" | "PUBLISHED";
-};
-const emptyCourse = {
-  id: "",
-  name: "",
-  universityId: "",
-  degreeLevel: "",
-  duration: "",
-  annualFee: "",
-  currency: "",
-  intakes: "",
-  eligibility: "",
-  description: "",
-  status: "DRAFT",
-  order: 0,
 };
 const emptyGallery = {
   id: "",
@@ -90,7 +78,6 @@ function officeGalleryFormFromRecord(
     ),
   };
 }
-const countries = ["UK", "USA", "Canada", "Ireland", "France"];
 const input =
   "w-full rounded-md border border-slate-300 bg-white px-3 py-2.5 text-sm";
 function Notice({
@@ -347,23 +334,24 @@ export default function AdminDashboard({
   role: string;
   initialModule?: Module;
 }) {
-  const [module, setModule] = useState<Module>(initialModule),
-    [gallerySection, setGallerySection] = useState<"gallery" | "office">("gallery"),
+  const [module, setModule] = useState<Module>(
+      String(initialModule) === "courses" ? "universities" : initialModule,
+    ),
+    [gallerySection, setGallerySection] = useState<"gallery" | "office">(
+      "gallery",
+    ),
     [items, setItems] = useState<Row[]>([]),
     [officeItems, setOfficeItems] = useState<OfficeGalleryRecord[]>([]),
     [officeLoading, setOfficeLoading] = useState(false),
     [officeError, setOfficeError] = useState(""),
-    [media, setMedia] = useState<Row[]>([]),
-    [universities, setUniversities] = useState<Row[]>([]),
     [loading, setLoading] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
-    [search, setSearch] = useState("");
+    [search] = useState("");
   const [destination, setDestination] =
       useState<DestinationForm>(emptyDestination),
     [university, setUniversity] = useState<UniversityForm>(blankUniversity),
-    [course, setCourse] = useState<Row>(emptyCourse),
     [gallery, setGallery] = useState<any>(emptyGallery),
     [officeGallery, setOfficeGallery] =
       useState<OfficeGalleryForm>(emptyOfficeGallery),
@@ -380,11 +368,11 @@ export default function AdminDashboard({
       currentPassword: "",
       newPassword: "",
     });
+  const [universityEditorVersion, setUniversityEditorVersion] = useState(0);
   const superAdmin = role === "SUPER_ADMIN";
   const isForm = [
     "destinations",
     "universities",
-    "courses",
     "gallery",
     "users",
     "settings",
@@ -398,16 +386,6 @@ export default function AdminDashboard({
       const d = await r.json();
       if (!r.ok) throw Error(d.error || "Could not load records");
       setItems(Array.isArray(d) ? d : []);
-      if (["courses", "gallery"].includes(module)) {
-        const ur = await fetch("/api/admin/universities");
-        const ud = await ur.json();
-        if (ur.ok) setUniversities(ud);
-      }
-      if (module === "media") {
-        const mr = await fetch("/api/admin/media");
-        const md = await mr.json();
-        if (mr.ok) setMedia(md.items || []);
-      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -424,7 +402,8 @@ export default function AdminDashboard({
     try {
       const response = await fetch("/api/admin/office-gallery");
       const data = await response.json();
-      if (!response.ok) throw Error(data.error || "Could not load office photos.");
+      if (!response.ok)
+        throw Error(data.error || "Could not load office photos.");
       setOfficeItems(Array.isArray(data) ? data : []);
     } catch (loadError) {
       setOfficeError((loadError as Error).message);
@@ -438,7 +417,7 @@ export default function AdminDashboard({
   const reset = () => {
     setDestination(emptyDestination());
     setUniversity(blankUniversity());
-    setCourse(emptyCourse);
+    setUniversityEditorVersion((version) => version + 1);
     setGallery(emptyGallery);
     setOfficeGallery(emptyOfficeGallery);
     setUser({
@@ -464,13 +443,23 @@ export default function AdminDashboard({
     setError("");
     setNotice("");
   }
-  function edit(item: Row) {
+  async function edit(item: Row) {
+    if (busy) return;
     setError("");
     setNotice("");
     if (module === "destinations") setDestination(destinationFromRecord(item));
-    if (module === "universities") setUniversity(universityFromRecord(item));
-    if (module === "courses")
-      setCourse({ ...item, intakes: (item.intakes || []).join(", ") });
+    if (module === "universities") {
+      setBusy(true);
+      try {
+        setUniversity(await loadUniversityForEditor(item.id));
+        setUniversityEditorVersion((version) => version + 1);
+      } catch (error) {
+        setError((error as Error).message);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (module === "gallery")
       setGallery({
         id: item.id,
@@ -498,10 +487,19 @@ export default function AdminDashboard({
   }
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
+      if (module === "universities") {
+        await saveUniversityForm(university);
+        setUniversity(blankUniversity());
+        setUniversityEditorVersion((version) => version + 1);
+        await load();
+        setNotice("University and courses saved successfully.");
+        return;
+      }
       let resource = module,
         payload: any,
         method = "POST",
@@ -518,19 +516,6 @@ export default function AdminDashboard({
           },
         };
         id = destination.id;
-      } else if (module === "universities") {
-        payload = { ...university };
-        id = university.id;
-      } else if (module === "courses") {
-        payload = {
-          ...course,
-          intakes: String(course.intakes || "")
-            .split(",")
-            .map((s: string) => s.trim())
-            .filter(Boolean),
-          order: Number(course.order) || 0,
-        };
-        id = course.id;
       } else if (module === "gallery") {
         payload = {
           ...gallery,
@@ -582,30 +567,8 @@ export default function AdminDashboard({
             : d.error || "Save failed",
         );
       }
-      if (module === "universities") {
-        const universityId = d.id;
-        const g = await fetch(
-          `/api/admin/universities/${universityId}/gallery`,
-          {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              media: university.gallery.map((m) => ({
-                id: m.id,
-                altText: m.altText || "",
-              })),
-            }),
-          },
-        );
-        if (!g.ok) {
-          const body = await g.json();
-          throw Error(
-            body.error || "University saved but campus photos failed to save.",
-          );
-        }
-      }
-      setNotice(`${module.slice(0, 1).toUpperCase() + module.slice(1)} saved.`);
       reset();
+      setNotice(`${module.slice(0, 1).toUpperCase() + module.slice(1)} saved.`);
       await load();
     } catch (e) {
       setError((e as Error).message);
@@ -653,8 +616,11 @@ export default function AdminDashboard({
         },
       );
       const data = await response.json();
-      if (!response.ok) throw Error(data.error || "Office gallery could not be saved.");
-      setOfficeGallery(officeGalleryFormFromRecord(data as OfficeGalleryRecord));
+      if (!response.ok)
+        throw Error(data.error || "Office gallery could not be saved.");
+      setOfficeGallery(
+        officeGalleryFormFromRecord(data as OfficeGalleryRecord),
+      );
       setNotice("Office photos saved.");
       await loadOfficeGallery();
     } catch (saveError) {
@@ -664,7 +630,8 @@ export default function AdminDashboard({
     }
   }
   async function removeOfficeGallery(record: OfficeGalleryRecord) {
-    if (!confirm("Delete this office area record? This cannot be undone.")) return;
+    if (!confirm("Delete this office area record? This cannot be undone."))
+      return;
     setOfficeError("");
     try {
       const response = await fetch(
@@ -672,7 +639,8 @@ export default function AdminDashboard({
         { method: "DELETE" },
       );
       const data = await response.json();
-      if (!response.ok) throw Error(data.error || "Office photos could not be deleted.");
+      if (!response.ok)
+        throw Error(data.error || "Office photos could not be deleted.");
       if (officeGallery.id === record.id) {
         setOfficeGallery({
           ...emptyOfficeGallery,
@@ -708,7 +676,8 @@ export default function AdminDashboard({
       role={role}
       activeModule={module}
       onNavigate={(selected) => {
-        setModule(selected);
+        if (busy) return;
+        setModule(String(selected) === "courses" ? "universities" : selected);
         reset();
       }}
     >
@@ -718,26 +687,29 @@ export default function AdminDashboard({
         {module === "dashboard" && (
           <>
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              {adminNavigation.slice(1, 7).map((n) => (
-                <button
-                  key={n.id}
-                  onClick={() => {
-                    if (n.id === "enquiries") {
-                      window.location.assign("/admin/enquiries");
-                      return;
-                    }
-                    setModule(n.id);
-                    reset();
-                  }}
-                  className="rounded-xl bg-white p-5 text-left shadow-sm hover:shadow"
-                >
-                  <n.icon className="mb-4 h-5 w-5 text-red-700" />
-                  <strong>{n.label}</strong>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Manage published content and drafts.
-                  </p>
-                </button>
-              ))}
+              {adminNavigation
+                .filter((n) => String(n.id) !== "courses")
+                .slice(1, 7)
+                .map((n) => (
+                  <button
+                    key={n.id}
+                    onClick={() => {
+                      if (n.id === "enquiries") {
+                        window.location.assign("/admin/enquiries");
+                        return;
+                      }
+                      setModule(n.id);
+                      reset();
+                    }}
+                    className="rounded-xl bg-white p-5 text-left shadow-sm hover:shadow"
+                  >
+                    <n.icon className="mb-4 h-5 w-5 text-red-700" />
+                    <strong>{n.label}</strong>
+                    <p className="mt-1 text-sm text-slate-500">
+                      Manage published content and drafts.
+                    </p>
+                  </button>
+                ))}
             </div>
             <p className="rounded-xl bg-white p-5 text-sm text-slate-600">
               Choose a module to create, edit, publish or reorder website
@@ -802,9 +774,9 @@ export default function AdminDashboard({
           <>
             <form
               onSubmit={save}
-              className="min-w-0 space-y-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6"
+              className="min-w-0 space-y-6 rounded-2xl border border-slate-200 bg-slate-50/60 p-3 shadow-sm sm:p-6 lg:p-8"
             >
-              <div className="mb-4 flex items-center justify-between">
+              <div className="flex flex-col gap-4 border-b border-slate-200 pb-5 sm:flex-row sm:items-center sm:justify-between">
                 <h2 className="text-lg font-semibold">
                   {university.id ? "Edit university" : "Add university"}
                 </h2>
@@ -812,13 +784,14 @@ export default function AdminDashboard({
                   <button
                     type="button"
                     onClick={reset}
-                    className="rounded border px-3 py-2"
+                    disabled={busy}
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold disabled:opacity-50"
                   >
                     New
                   </button>
                   <button
                     disabled={busy}
-                    className="rounded bg-red-700 px-4 py-2 font-semibold text-white"
+                    className="rounded-xl bg-red-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
                   >
                     {busy
                       ? "Saving…"
@@ -828,102 +801,16 @@ export default function AdminDashboard({
                   </button>
                 </div>
               </div>
-              <UniversityEditor value={university} onChange={setUniversity} />
-            </form>
-            <RecordList
-              rows={visible}
-              loading={loading}
-              onEdit={edit}
-              onDelete={remove}
-            />
-          </>
-        )}
-        {module === "courses" && (
-          <>
-            <form
-              onSubmit={save}
-              className="grid min-w-0 grid-cols-1 gap-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6 md:grid-cols-2"
-            >
-              <h2 className="md:col-span-2 text-lg font-semibold">
-                {course.id ? "Edit course" : "Add course"}
-              </h2>
-              <TextField
-                label="Course name"
-                required
-                value={course.name}
-                onChange={(v) => setCourse({ ...course, name: v })}
-              />
-              <SelectField
-                label="University"
-                value={course.universityId}
-                onChange={(v) => setCourse({ ...course, universityId: v })}
-                options={[
-                  { value: "", label: "Select university" },
-                  ...universities.map((u) => ({
-                    value: u.id,
-                    label: `${u.name} · ${u.country?.name || ""}`,
-                  })),
-                ]}
-              />
-              <TextField
-                label="Degree level"
-                value={course.degreeLevel}
-                onChange={(v) => setCourse({ ...course, degreeLevel: v })}
-              />
-              <TextField
-                label="Duration"
-                value={course.duration}
-                onChange={(v) => setCourse({ ...course, duration: v })}
-              />
-              <TextField
-                label="Tuition fee"
-                value={course.annualFee}
-                onChange={(v) => setCourse({ ...course, annualFee: v })}
-              />
-              <TextField
-                label="Currency"
-                value={course.currency}
-                onChange={(v) => setCourse({ ...course, currency: v })}
-              />
-              <TextField
-                label="Intakes (comma separated)"
-                value={course.intakes}
-                onChange={(v) => setCourse({ ...course, intakes: v })}
-              />
-              <SelectField
-                label="Publication"
-                value={course.status}
-                onChange={(v) => setCourse({ ...course, status: v })}
-                options={[
-                  { value: "DRAFT", label: "Draft" },
-                  { value: "PUBLISHED", label: "Published" },
-                ]}
-              />
-              <TextAreaField
-                label="Eligibility"
-                value={course.eligibility}
-                onChange={(v) => setCourse({ ...course, eligibility: v })}
-              />
-              <TextAreaField
-                label="Description"
-                value={course.description}
-                onChange={(v) => setCourse({ ...course, description: v })}
-              />
-              <div className="md:col-span-2 flex gap-2">
-                <button
-                  className="rounded bg-red-700 px-4 py-2 font-semibold text-white"
-                  disabled={busy}
-                >
-                  {busy ? "Saving…" : "Save course"}
-                </button>
-                <button
-                  type="button"
-                  onClick={reset}
-                  className="rounded border px-4 py-2"
-                >
-                  New
-                </button>
-              </div>
+              <fieldset
+                disabled={busy}
+                className="m-0 w-full min-w-0 border-0 p-0"
+              >
+                <UniversityEditor
+                  key={universityEditorVersion}
+                  value={university}
+                  onChange={setUniversity}
+                />
+              </fieldset>
             </form>
             <RecordList
               rows={visible}
@@ -996,7 +883,9 @@ export default function AdminDashboard({
                     <TextAreaField
                       label="Description"
                       value={gallery.description}
-                      onChange={(v) => setGallery({ ...gallery, description: v })}
+                      onChange={(v) =>
+                        setGallery({ ...gallery, description: v })
+                      }
                     />
                   </div>
                   <div className="md:col-span-2">
@@ -1010,7 +899,7 @@ export default function AdminDashboard({
                   </div>
                   <div className="flex items-end gap-2">
                     <button
-                      className="rounded bg-red-700 px-4 py-2 font-semibold text-white"
+                      className="rounded-xl bg-red-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
                       disabled={busy}
                     >
                       {busy ? "Saving…" : "Save gallery item"}
@@ -1041,17 +930,23 @@ export default function AdminDashboard({
                 >
                   <div className="md:col-span-2">
                     <h2 className="text-lg font-semibold">
-                      {officeGallery.id ? "Edit office photos" : "Add office photos"}
+                      {officeGallery.id
+                        ? "Edit office photos"
+                        : "Add office photos"}
                     </h2>
                     <p className="mt-1 text-sm text-slate-500">
-                      Choose a branch and area, then upload or remove images. Existing photos are loaded for the selected location.
+                      Choose a branch and area, then upload or remove images.
+                      Existing photos are loaded for the selected location.
                     </p>
                   </div>
                   <SelectField
                     label="Branch"
                     value={officeGallery.branch}
                     onChange={(value) =>
-                      selectOfficeLocation(value as OfficeBranch, officeGallery.area)
+                      selectOfficeLocation(
+                        value as OfficeBranch,
+                        officeGallery.area,
+                      )
                     }
                     options={officeBranches}
                     disabled={officeLoading || Boolean(officeError)}
@@ -1060,7 +955,10 @@ export default function AdminDashboard({
                     label="Office area"
                     value={officeGallery.area}
                     onChange={(value) =>
-                      selectOfficeLocation(officeGallery.branch, value as OfficeArea)
+                      selectOfficeLocation(
+                        officeGallery.branch,
+                        value as OfficeArea,
+                      )
                     }
                     options={officeAreas}
                     disabled={officeLoading || Boolean(officeError)}
@@ -1109,7 +1007,8 @@ export default function AdminDashboard({
                       Office photos by branch and area
                     </h2>
                     <p className="mt-1 text-sm text-slate-500">
-                      Edit the saved images for any location or delete its record.
+                      Edit the saved images for any location or delete its
+                      record.
                     </p>
                   </div>
                   {officeLoading ? (
@@ -1124,78 +1023,91 @@ export default function AdminDashboard({
                     >
                       Retry loading office photos
                     </button>
-                  ) : officeBranches.map((branch) => (
-                    <section
-                      key={branch.value}
-                      className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
-                    >
-                      <h3 className="font-bold text-slate-900">{branch.label}</h3>
-                      <div className="grid gap-3 lg:grid-cols-3">
-                        {officeAreas.map((area) => {
-                          const record = officeItems.find(
-                            (item) =>
-                              item.branch === branch.value &&
-                              item.area === area.value,
-                          );
-                          return (
-                            <article
-                              key={area.value}
-                              className="min-w-0 rounded-xl border border-slate-200 p-3"
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <h4 className="text-sm font-semibold text-slate-800">
-                                    {area.label}
-                                  </h4>
-                                  <p className="mt-1 text-xs text-slate-500">
-                                    {record
-                                      ? `${record.media.length} image(s) · ${record.status === "PUBLISHED" ? "Published" : "Draft"}`
-                                      : "No saved images"}
-                                  </p>
-                                </div>
-                                <div className="flex shrink-0 gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      record
-                                        ? setOfficeGallery(officeGalleryFormFromRecord(record))
-                                        : selectOfficeLocation(branch.value, area.value)
-                                    }
-                                    className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                                  >
-                                    {record ? "Edit" : "Add"}
-                                  </button>
-                                  {record && (
+                  ) : (
+                    officeBranches.map((branch) => (
+                      <section
+                        key={branch.value}
+                        className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
+                      >
+                        <h3 className="font-bold text-slate-900">
+                          {branch.label}
+                        </h3>
+                        <div className="grid gap-3 lg:grid-cols-3">
+                          {officeAreas.map((area) => {
+                            const record = officeItems.find(
+                              (item) =>
+                                item.branch === branch.value &&
+                                item.area === area.value,
+                            );
+                            return (
+                              <article
+                                key={area.value}
+                                className="min-w-0 rounded-xl border border-slate-200 p-3"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <h4 className="text-sm font-semibold text-slate-800">
+                                      {area.label}
+                                    </h4>
+                                    <p className="mt-1 text-xs text-slate-500">
+                                      {record
+                                        ? `${record.media.length} image(s) · ${record.status === "PUBLISHED" ? "Published" : "Draft"}`
+                                        : "No saved images"}
+                                    </p>
+                                  </div>
+                                  <div className="flex shrink-0 gap-1">
                                     <button
                                       type="button"
-                                      onClick={() => void removeOfficeGallery(record)}
-                                      className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                      onClick={() =>
+                                        record
+                                          ? setOfficeGallery(
+                                              officeGalleryFormFromRecord(
+                                                record,
+                                              ),
+                                            )
+                                          : selectOfficeLocation(
+                                              branch.value,
+                                              area.value,
+                                            )
+                                      }
+                                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                                     >
-                                      Delete
+                                      {record ? "Edit" : "Add"}
                                     </button>
-                                  )}
+                                    {record && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void removeOfficeGallery(record)
+                                        }
+                                        className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                      >
+                                        Delete
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
-                              </div>
-                              {record?.media.length ? (
-                                <div className="mt-3 grid grid-cols-3 gap-2">
-                                  {record.media.map(({ media, mediaId }) =>
-                                    media ? (
-                                      <img
-                                        key={mediaId}
-                                        src={`/media/${media.thumbnailPath || media.url}`}
-                                        alt={media.altText || ""}
-                                        className="h-16 w-full rounded-md object-cover"
-                                      />
-                                    ) : null,
-                                  )}
-                                </div>
-                              ) : null}
-                            </article>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  ))}
+                                {record?.media.length ? (
+                                  <div className="mt-3 grid grid-cols-3 gap-2">
+                                    {record.media.map(({ media, mediaId }) =>
+                                      media ? (
+                                        <img
+                                          key={mediaId}
+                                          src={`/media/${media.thumbnailPath || media.url}`}
+                                          alt={media.altText || ""}
+                                          className="h-16 w-full rounded-md object-cover"
+                                        />
+                                      ) : null,
+                                    )}
+                                  </div>
+                                ) : null}
+                              </article>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    ))
+                  )}
                 </section>
               </>
             )}
@@ -1265,7 +1177,7 @@ export default function AdminDashboard({
               )}
               <div className="md:col-span-2 flex gap-2">
                 <button
-                  className="rounded bg-red-700 px-4 py-2 font-semibold text-white"
+                  className="rounded-xl bg-red-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
                   disabled={busy}
                 >
                   {busy ? "Saving…" : "Save user"}

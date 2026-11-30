@@ -1,3 +1,4 @@
+// src\app\api\admin\university-sections\route.next.ts
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
