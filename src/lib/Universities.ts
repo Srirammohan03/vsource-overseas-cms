@@ -14,7 +14,7 @@ export interface University {
   country: string;
   campus: string;
   website: string;
-  overview: Description;
+  overview: string;
 
   stats: {
     id?: number;

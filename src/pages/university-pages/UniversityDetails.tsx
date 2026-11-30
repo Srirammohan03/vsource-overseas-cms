@@ -300,14 +300,14 @@ const UniversityDetails: React.FC = () => {
 
             {/* Overview text */}
             <div className="text-gray-700 space-y-4 text-sm sm:text-base">
-              {university?.overview?.description ? (
+              {university?.overview ? (
                 <p
-                  key={university?.overview?.id}
+                  key={university?.overview}
                   data-aos="fade-up"
                   className="leading-relaxed mb-4 text-justify"
                   data-aos-anchor-placement="top-bottom"
                 >
-                  <RichText content={university?.overview?.description} />
+                  <RichText content={university?.overview} />
                 </p>
               ) : (
                 <p data-aos="fade-up" data-aos-anchor-placement="top-bottom">
