@@ -384,6 +384,18 @@ export default function UniversityEditor({
         </summary>
 
         <div className="mt-5 grid min-w-0 grid-cols-1 gap-5 sm:gap-6 md:grid-cols-2">
+          <div className="col-span-1 w-full min-w-0 lg:col-span-2 [&>*]:w-full [&_*]:max-w-none">
+            <RichTextEditor
+              label="About / rankings"
+              value={content.rankings?.description || ""}
+              onChange={(v) =>
+                patchContent("rankings", {
+                  ...content.rankings,
+                  description: v,
+                })
+              }
+            />
+          </div>
           {[
             ["acceptanceRate", "Acceptance rate"],
             ["Total_International_Students", "International students"],
@@ -467,6 +479,7 @@ export default function UniversityEditor({
         </summary>
 
         <div className="mt-5 grid min-w-0 grid-cols-1 gap-6 sm:gap-7">
+          
           {/* Study Costs */}
           <div className="w-full min-w-0 [&>*]:w-full [&_*]:max-w-none">
             <RichTextEditor
@@ -597,7 +610,7 @@ export default function UniversityEditor({
                   ...content.admissions,
                   admissions_req: rows.map((row) => ({
                     ...row,
-                    requirement_items: requirementItems(row.requirement_items),
+                    requirement_items: requirementItems(row?.requirement_items),
                   })),
                 })
               }
