@@ -1,16 +1,9 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import PhoneInput from "react-phone-input-2";
 import "react-phone-input-2/lib/style.css";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import axios from "axios";
 import { toast } from "sonner";
 
@@ -21,88 +14,135 @@ const WantTOStudyForm: React.FC = () => {
   const [showDropdown, setShowDropdown] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  const submissionKeyRef = useRef<string | null>(null);
+  const submittingRef = useRef(false);
+
   const options = ["Masters in abroad", "Education Loan Guidance"];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
 
-    // Validation
-    if (!name.trim()) {
+    if (loading || submittingRef.current) return;
+
+    const studentName = name.trim();
+
+    let mobile = phone.replace(/\D/g, "");
+
+    if (mobile.length === 12 && mobile.startsWith("91")) {
+      mobile = mobile.slice(2);
+    }
+
+    if (!studentName) {
       toast.error("Please enter your name");
       return;
     }
-    if (!phone || phone.replace(/\D/g, "").length < 10) {
-      toast.error("Please enter a valid phone number");
+
+    if (!/^\d{10}$/.test(mobile)) {
+      toast.error("Please enter a valid 10-digit phone number");
       return;
     }
+
     if (!selectedOption) {
       toast.error("Please select a service");
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
 
-    const payload = {
-      studentName: name,
-      phone,
-      serviceRequired: selectedOption,
-    };
-
     try {
-      const { status } = await axios.post(
-        `/api/inquiries`,
-        payload
-      );
-      if (status === 200 || status === 201) {
+      const submissionKey =
+        submissionKeyRef.current ||
+        (submissionKeyRef.current = window.crypto.randomUUID());
+
+      const payload = {
+        studentName,
+        phone: mobile,
+        serviceRequired: selectedOption,
+        submissionKey,
+      };
+
+      const { status, data } = await axios.post<{
+        success: boolean;
+        enquiryNumber?: number;
+        error?: string;
+      }>("/api/public/enquiries", payload);
+
+      if ((status === 200 || status === 201) && data?.success === true) {
         toast.success("Submitted successfully!");
-        // Reset form
+
         setName("");
         setPhone("");
         setSelectedOption("");
+        setShowDropdown(false);
+
+        submissionKeyRef.current = null;
       } else {
-        toast.error("Failed to submit data");
+        toast.error(
+          "We could not confirm your enquiry was saved. Please try again.",
+        );
       }
     } catch (error) {
       console.error("Submission error:", error);
-      toast.error("Failed to submit data");
+
+      const message = axios.isAxiosError<{ error?: string }>(error)
+        ? error.response?.data?.error ||
+          "Network error. Your enquiry was not confirmed; please try again."
+        : "We could not save your enquiry right now. Please try again.";
+
+      toast.error(message);
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   };
 
   const handleOptionClick = (option: string) => {
+    if (loading) return;
+
+    if (selectedOption !== option) {
+      submissionKeyRef.current = null;
+    }
+
     setSelectedOption(option);
     setShowDropdown(false);
   };
 
   return (
     <form onSubmit={handleSubmit} className="p-7 space-y-4">
-      {/* Name */}
       <div className="space-y-1">
         <Label>
           Name <span className="text-red-500">*</span>
         </Label>
+
         <Input
           type="text"
           placeholder="Enter your full name"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => {
+            setName(e.target.value);
+            submissionKeyRef.current = null;
+          }}
+          disabled={loading}
           required
         />
       </div>
 
-      {/* Mobile */}
       <div className="space-y-1">
         <Label>
           Mobile <span className="text-red-500">*</span>
         </Label>
+
         <PhoneInput
           country={"in"}
           value={phone}
-          onChange={setPhone}
+          onChange={(value) => {
+            setPhone(value);
+            submissionKeyRef.current = null;
+          }}
           countryCodeEditable={false}
           disableCountryCode={false}
+          disabled={loading}
           inputProps={{
             required: true,
             name: "phone",
@@ -112,16 +152,21 @@ const WantTOStudyForm: React.FC = () => {
         />
       </div>
 
-      {/* Service Dropdown */}
       <div className="space-y-1 relative">
         <Label>
           Service Required <span className="text-red-500">*</span>
         </Label>
+
         <div
           className="border border-gray-300 rounded-md px-4 py-3 text-gray-700 flex justify-between items-center cursor-pointer"
-          onClick={() => setShowDropdown(!showDropdown)}
+          onClick={() => {
+            if (!loading) {
+              setShowDropdown(!showDropdown);
+            }
+          }}
         >
           <span>{selectedOption || "Select Service"}</span>
+
           <svg
             xmlns="http://www.w3.org/2000/svg"
             className="h-5 w-5 text-gray-500"
@@ -135,6 +180,7 @@ const WantTOStudyForm: React.FC = () => {
             />
           </svg>
         </div>
+
         {showDropdown && (
           <div className="absolute w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg z-10">
             {options.map((option, index) => (
@@ -150,7 +196,6 @@ const WantTOStudyForm: React.FC = () => {
         )}
       </div>
 
-      {/* Submit */}
       <Button
         type="submit"
         className="w-full py-2 rounded-lg font-semibold text-white shadow-md bg-gradient-to-r from-orange-400 to-red-500 hover:opacity-90"
