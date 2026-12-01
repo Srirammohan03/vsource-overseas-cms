@@ -163,7 +163,7 @@ export async function publicData(type: string, request: Request) {
       };
     }
     const page = Math.max(1, Number(url.searchParams.get("page") || 1));
-    const pageSize = 1;
+    const pageSize = 12;
     const search = url.searchParams.get("search")?.trim() || "";
     const where = {
       status: "PUBLISHED" as const,
