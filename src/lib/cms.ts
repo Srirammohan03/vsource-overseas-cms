@@ -1,3 +1,4 @@
+// Vsource-frontend\src\lib\cms.ts
 import { z } from "zod";
 import { prisma } from "./prisma";
 import {
@@ -49,7 +50,30 @@ function countryFlagUrl(code: string): string | null {
     (/^[A-Z]{2}$/.test(normalized) ? normalized.toLowerCase() : null);
   return isoCode ? `https://flagcdn.com/w40/${isoCode}.png` : null;
 }
+const universityCountryAliases: Record<string, string[]> = {
+  usa: ["USA", "US", "United States", "United States of America"],
+  uk: ["UK", "GB", "GBR", "United Kingdom", "Great Britain"],
+  canada: ["Canada", "CA", "CAN"],
+  australia: ["Australia", "AU", "AUS"],
+  germany: ["Germany", "DE", "DEU"],
+  france: ["France", "FR", "FRA"],
+  ireland: ["Ireland", "IE", "IRL"],
+  "new zealand": ["New Zealand", "NZ", "NZL"],
+};
 
+function getUniversityCountryAliases(country: string): string[] {
+  const normalized = country.trim().replace(/-/g, " ").toLowerCase();
+
+  if (!normalized || normalized === "all") {
+    return [];
+  }
+
+  const matchedAliases = Object.values(universityCountryAliases).find(
+    (aliases) => aliases.some((alias) => alias.toLowerCase() === normalized),
+  );
+
+  return matchedAliases || [country.trim()];
+}
 export async function publicData(type: string, request: Request) {
   const url = new URL(request.url);
   if (type === "destinations") {
@@ -122,24 +146,49 @@ export async function publicData(type: string, request: Request) {
     }));
     return slug ? (mapped[0] ?? null) : mapped;
   }
+
   if (type === "universities") {
-    const slug = url.searchParams.get("slug");
-    const country = url.searchParams.get("country");
+    const slug = url.searchParams.get("slug")?.trim();
+    const country = url.searchParams.get("country")?.trim() || "";
+    const search = url.searchParams.get("search")?.trim() || "";
+
     if (slug) {
       const university = await prisma.university.findFirst({
-        where: { slug, status: "PUBLISHED" },
+        where: {
+          slug,
+          status: "PUBLISHED",
+        },
         include: {
           country: true,
           courses: {
-            where: { status: "PUBLISHED" },
-            orderBy: { order: "asc" },
+            where: {
+              status: "PUBLISHED",
+            },
+            orderBy: {
+              order: "asc",
+            },
           },
-          gallery: { include: { media: true }, orderBy: { order: "asc" } },
-          sections: { orderBy: { order: "asc" } },
+          gallery: {
+            include: {
+              media: true,
+            },
+            orderBy: {
+              order: "asc",
+            },
+          },
+          sections: {
+            orderBy: {
+              order: "asc",
+            },
+          },
           seo: true,
         },
       });
-      if (!university) return null;
+
+      if (!university) {
+        return null;
+      }
+
       const content = Object.assign(
         {},
         university.content &&
@@ -151,6 +200,7 @@ export async function publicData(type: string, request: Request) {
           [section.key]: section.content,
         })),
       );
+
       return {
         ...university,
         content,
@@ -162,18 +212,42 @@ export async function publicData(type: string, request: Request) {
         })),
       };
     }
-    const page = Math.max(1, Number(url.searchParams.get("page") || 1));
+
+    const requestedPage = Number(url.searchParams.get("page") || "1");
+
+    const page =
+      Number.isSafeInteger(requestedPage) && requestedPage > 0
+        ? requestedPage
+        : 1;
+
     const pageSize = 12;
-    const search = url.searchParams.get("search")?.trim() || "";
+
+    const countryAliases = getUniversityCountryAliases(country);
+
     const where = {
       status: "PUBLISHED" as const,
-      ...(country && country !== "All"
+
+      ...(countryAliases.length > 0
         ? {
             country: {
-              name: { equals: country, mode: "insensitive" as const },
+              OR: [
+                {
+                  name: {
+                    in: countryAliases,
+                    mode: "insensitive" as const,
+                  },
+                },
+                {
+                  code: {
+                    in: countryAliases,
+                    mode: "insensitive" as const,
+                  },
+                },
+              ],
             },
           }
         : {}),
+
       ...(search
         ? {
             OR: [
@@ -209,20 +283,42 @@ export async function publicData(type: string, request: Request) {
                   },
                 },
               },
+              {
+                country: {
+                  code: {
+                    equals: search,
+                    mode: "insensitive" as const,
+                  },
+                },
+              },
             ],
           }
         : {}),
     };
+
     const [universities, total] = await Promise.all([
       prisma.university.findMany({
         where,
-        include: { country: true },
-        orderBy: { name: "asc" },
+        include: {
+          country: true,
+        },
+        orderBy: [
+          {
+            name: "asc",
+          },
+          {
+            id: "asc",
+          },
+        ],
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
-      prisma.university.count({ where }),
+
+      prisma.university.count({
+        where,
+      }),
     ]);
+
     return {
       universities,
       pagination: {
@@ -233,6 +329,7 @@ export async function publicData(type: string, request: Request) {
       },
     };
   }
+
   if (type === "gallery") {
     const requestedCategory = url.searchParams.get("category");
     const categoryFilter =

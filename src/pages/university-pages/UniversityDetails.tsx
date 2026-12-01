@@ -250,8 +250,10 @@ const UniversityDetails: React.FC = () => {
           </li>
           <li>
             <Link
-              to={`/explore-universities?country=${university?.country}`}
-              className="text-gray-900 font-medium cursor-pointer hover:text-red-500"
+              to={`/explore-universities?country=${encodeURIComponent(
+                university?.country || "All",
+              )}&page=1`}
+              className="cursor-pointer font-medium text-gray-900 hover:text-red-500"
             >
               {university?.country}
             </Link>
