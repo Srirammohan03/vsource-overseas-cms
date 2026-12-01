@@ -11,7 +11,7 @@ export const fetchAllUkUniversities =
   async (): Promise<ExploreUniversitiesResponse> => {
     const fetchPage = async (page: number) => {
       const { data } = await axios.get(
-        `/api/public/universities?page=${page}&country=${encodeURIComponent("UK")}`,
+        `/api/public/universities?page=${page}&country=${encodeURIComponent("United Kingdom")}`,
       );
 
       return data;
