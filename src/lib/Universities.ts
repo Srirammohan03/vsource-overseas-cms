@@ -104,29 +104,50 @@ export const fetchExploreUniversities = async (
   page = 1,
   country = "All",
   search = "",
-) => {
-  const params = new URLSearchParams({
-    page: page.toString(),
-    country,
-    search,
-  });
+  signal?: AbortSignal,
+): Promise<ExploreUniversitiesResponse> => {
+  const params = new URLSearchParams();
+
+  params.set("page", String(page));
+
+  if (country.trim() && country.trim().toLowerCase() !== "all") {
+    params.set("country", country.trim());
+  }
+
+  if (search.trim()) {
+    params.set("search", search.trim());
+  }
 
   const response = await axios.get(
     `/api/public/universities?${params.toString()}`,
+    { signal },
   );
 
   const data = response.data;
 
+  if (!Array.isArray(data.universities)) {
+    throw new Error("Invalid universities API response");
+  }
+
   return {
     ...data,
-    universities: (data.universities || []).map((item: any) => ({
+    universities: data.universities.map((item: any) => ({
       ...item.content,
       ...item,
       logo: item.logo || item.content?.logo,
       banner: item.banner || item.content?.banner,
       id: item.id,
-      country: item.country?.name || "",
+      country:
+        typeof item.country === "string"
+          ? item.country
+          : item.country?.name || "",
     })),
+    pagination: {
+      page: Number(data.pagination?.page ?? page),
+      total: Number(data.pagination?.total ?? data.universities.length),
+      pageCount: Number(data.pagination?.pageCount ?? 1),
+      pageSize: Number(data.pagination?.pageSize ?? data.universities.length),
+    },
   };
 };
 
@@ -155,7 +176,10 @@ export const fetchUniversityBySlug = async (slug: string) => {
     logo: data.logo || data.content?.logo,
     banner: data.banner || data.content?.banner,
     id: data.id,
-    country: data.country?.name || "",
+    country:
+      typeof data.country === "string"
+        ? data.country
+        : data.country?.name || "",
     courses: { famous_courses: courses },
     gallerys:
       data.gallerys ||
@@ -195,18 +219,16 @@ export type ExploreUniversitiesResponse = {
 
 export function useUniversities(page: number, country: string, search: string) {
   return useQuery<ExploreUniversitiesResponse>({
-    queryKey: ["exploreUni", page, country, search],
-    queryFn: () => fetchExploreUniversities(page, country, search),
-    staleTime: 10 * 60 * 1000,
-    placeholderData: {
-      universities: [],
-      pagination: {
-        page: 1,
-        pageSize: 1,
-        pageCount: 1,
-        total: 0,
-      },
-    },
+    queryKey: ["exploreUni", page, country, search.trim()],
+
+    queryFn: ({ signal }) =>
+      fetchExploreUniversities(page, country, search.trim(), signal),
+
+    staleTime: 60 * 1000,
+
+    refetchOnWindowFocus: false,
+
+    retry: 1,
   });
 }
 
