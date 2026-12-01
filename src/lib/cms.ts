@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { prisma } from "./prisma";
-import { officeAreaValues, officeBranchValues } from "@/features/cms/types/office-gallery";
+import {
+  officeAreaValues,
+  officeBranchValues,
+} from "@/features/cms/types/office-gallery";
 
 export const statusSchema = z.enum(["DRAFT", "PUBLISHED"]);
 export const upsertDestinationSchema = z.object({
@@ -160,7 +163,8 @@ export async function publicData(type: string, request: Request) {
       };
     }
     const page = Math.max(1, Number(url.searchParams.get("page") || 1));
-    const pageSize = 12;
+    const pageSize = 1;
+    const search = url.searchParams.get("search")?.trim() || "";
     const where = {
       status: "PUBLISHED" as const,
       ...(country && country !== "All"
@@ -168,6 +172,44 @@ export async function publicData(type: string, request: Request) {
             country: {
               name: { equals: country, mode: "insensitive" as const },
             },
+          }
+        : {}),
+      ...(search
+        ? {
+            OR: [
+              {
+                name: {
+                  contains: search,
+                  mode: "insensitive" as const,
+                },
+              },
+              {
+                slug: {
+                  contains: search,
+                  mode: "insensitive" as const,
+                },
+              },
+              {
+                campus: {
+                  contains: search,
+                  mode: "insensitive" as const,
+                },
+              },
+              {
+                website: {
+                  contains: search,
+                  mode: "insensitive" as const,
+                },
+              },
+              {
+                country: {
+                  name: {
+                    contains: search,
+                    mode: "insensitive" as const,
+                  },
+                },
+              },
+            ],
           }
         : {}),
     };
@@ -256,15 +298,16 @@ export async function publicData(type: string, request: Request) {
       branch: record.branch,
       area: record.area,
       images: record.media.flatMap(({ media, order }) =>
-        media?.url &&
-        supportedImageTypes.has(media.mimeType.toLowerCase())
-          ? [{
-              id: media.id,
-              url: media.url,
-              altText: media.altText,
-              mimeType: media.mimeType,
-              order,
-            }]
+        media?.url && supportedImageTypes.has(media.mimeType.toLowerCase())
+          ? [
+              {
+                id: media.id,
+                url: media.url,
+                altText: media.altText,
+                mimeType: media.mimeType,
+                order,
+              },
+            ]
           : [],
       ),
     }));

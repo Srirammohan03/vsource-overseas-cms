@@ -202,7 +202,7 @@ export function useUniversities(page: number, country: string, search: string) {
       universities: [],
       pagination: {
         page: 1,
-        pageSize: 12,
+        pageSize: 1,
         pageCount: 1,
         total: 0,
       },

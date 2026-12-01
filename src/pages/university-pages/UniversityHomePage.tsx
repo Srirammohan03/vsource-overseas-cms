@@ -64,6 +64,7 @@ const UniversityHomePage: React.FC = () => {
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearchQuery(e.target.value);
+    setSearchParams({ page: "1" });
   };
 
   const handlePageChange = (newPage: number) => {

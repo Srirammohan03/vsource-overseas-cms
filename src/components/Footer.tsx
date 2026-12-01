@@ -114,7 +114,7 @@ const Footer = () => {
                     to={`/${destination.destinationSlug}`}
                     className="text-gray-400 hover:text-white transition-colors"
                   >
-                    Study In {destination.name}
+                    {destination.destinationTitle}
                   </Link>
                 </li>
               ))}

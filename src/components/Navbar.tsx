@@ -187,7 +187,7 @@ const Navbar = () => {
                       </span>
                     )}
                     <span className="text-gray-800 group-hover:text-primary font-medium">
-                      Study in {d.name}
+                      {d.destinationTitle}
                     </span>
                   </Link>
                 ))}
