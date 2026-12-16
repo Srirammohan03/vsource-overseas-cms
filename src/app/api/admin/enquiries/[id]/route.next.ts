@@ -1,11 +1,11 @@
+// src\app\api\admin\enquiries\[id]\route.next.ts
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiRole } from "@/lib/permissions";
 import { enquiryStatusSchema } from "@/features/enquiries/lib/validation";
 
-export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
+
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const access = await requireApiRole("EDITOR");

@@ -135,6 +135,10 @@ const Footer = () => {
           <div>
             <h3 className="text-xl font-semibold mb-4">Contact Us</h3>
             <ul className="space-y-3">
+                <li className="flex items-center flex-wrap">
+                <Phone className="w-5 h-5 mr-3 text-primary" />
+                <span className="text-gray-400">+91 91000 11111</span>
+              </li>
               <li className="flex items-center flex-wrap">
                 <Phone className="w-5 h-5 mr-3 text-primary" />
                 <span className="text-gray-400">+91 91217 11119</span>
