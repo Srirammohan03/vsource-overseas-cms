@@ -1,24 +1,36 @@
-// src\app\api\public\enquiries\route.next.ts
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { Prisma } from "@prisma/client";
+
 import { prisma } from "@/lib/prisma";
 import { publicEnquirySchema } from "@/features/enquiries/lib/validation";
+import { syncEnquiryWithRetry, type SyncEnquiry } from "@/lib/enquiry-sync";
 
-import { after } from "next/server";
-import { sendEnquiryNotifications } from "@/lib/enquiry-notifications";
+export const maxDuration = 120;
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
+type RateWindow = {
+  startedAt: number;
+  count: number;
+};
 
-type RateWindow = { startedAt: number; count: number };
 const globalForEnquiryRate = globalThis as typeof globalThis & {
   enquiryRateWindows?: Map<string, RateWindow>;
 };
+
 const rateWindows =
   globalForEnquiryRate.enquiryRateWindows ?? new Map<string, RateWindow>();
+
 globalForEnquiryRate.enquiryRateWindows = rateWindows;
 
-function requestIp(request: Request) {
+const enquirySelect = {
+  id: true,
+  enquiryNumber: true,
+  studentName: true,
+  phone: true,
+  serviceRequired: true,
+  createdAt: true,
+} satisfies Prisma.InquirySelect;
+
+function requestIp(request: Request): string {
   return (
     request.headers.get("x-real-ip")?.trim() ||
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
@@ -26,11 +38,16 @@ function requestIp(request: Request) {
   );
 }
 
-function allowRequest(ip: string, now = Date.now()) {
+function allowRequest(ip: string, now = Date.now()): number {
   const windowMs = 10 * 60 * 1000;
+
   const existing = rateWindows.get(ip);
+
   if (!existing || now - existing.startedAt >= windowMs) {
-    rateWindows.set(ip, { startedAt: now, count: 1 });
+    rateWindows.set(ip, {
+      startedAt: now,
+      count: 1,
+    });
   } else if (existing.count >= 5) {
     return Math.max(
       1,
@@ -39,24 +56,58 @@ function allowRequest(ip: string, now = Date.now()) {
   } else {
     existing.count += 1;
   }
+
   if (rateWindows.size > 5000) {
-    for (const [key, value] of rateWindows)
-      if (now - value.startedAt >= windowMs) rateWindows.delete(key);
+    for (const [key, value] of rateWindows) {
+      if (now - value.startedAt >= windowMs) {
+        rateWindows.delete(key);
+      }
+    }
   }
+
   return 0;
 }
 
-const json = (body: unknown, status: number) =>
-  NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+function json(body: unknown, status: number) {
+  return NextResponse.json(body, {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+function scheduleEnquirySync(enquiry: SyncEnquiry): void {
+  after(async () => {
+    try {
+      const synchronized = await syncEnquiryWithRetry(enquiry);
+
+      if (!synchronized) {
+        console.error("[Enquiry Sync] All attempts failed", {
+          enquiryNumber: enquiry.enquiryNumber,
+        });
+      }
+    } catch (error) {
+      console.error("[Enquiry Sync] Unexpected failure", {
+        enquiryNumber: enquiry.enquiryNumber,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+}
 
 export async function POST(request: Request) {
   let submissionKeyForRetry: string | undefined;
+
   try {
     const declaredLength = Number(request.headers.get("content-length") || 0);
-    if (declaredLength > 8192)
+
+    if (declaredLength > 8192) {
       return json({ error: "The enquiry form is too large." }, 413);
+    }
 
     let raw: unknown;
+
     try {
       raw = await request.json();
     } catch {
@@ -67,6 +118,7 @@ export async function POST(request: Request) {
       raw && typeof raw === "object" && !Array.isArray(raw)
         ? (raw as Record<string, unknown>)
         : {};
+
     const cleanName =
       typeof source.studentName === "string"
         ? source.studentName
@@ -74,78 +126,123 @@ export async function POST(request: Request) {
             .replace(/\s+/g, " ")
             .trim()
         : source.studentName;
+
     const parsed = publicEnquirySchema.safeParse({
       ...source,
       studentName: cleanName,
     });
+
     if (!parsed.success) {
-      const firstIssue = parsed.error.issues[0];
       return json(
-        { error: firstIssue?.message || "Please check the enquiry fields." },
+        {
+          error:
+            parsed.error.issues[0]?.message ||
+            "Please check the enquiry fields.",
+        },
         400,
       );
     }
 
     const data = parsed.data;
+
     submissionKeyForRetry = data.submissionKey;
+
+    // Handle repeated submissions safely.
     if (data.submissionKey) {
       const prior = await prisma.inquiry.findUnique({
-        where: { submissionKey: data.submissionKey },
-        select: { id: true, enquiryNumber: true },
+        where: {
+          submissionKey: data.submissionKey,
+        },
+        select: enquirySelect,
       });
-      if (prior)
-        return json({ success: true, enquiryNumber: prior.enquiryNumber }, 200);
+
+      if (prior) {
+        return json(
+          {
+            success: true,
+            enquiryNumber: prior.enquiryNumber,
+          },
+          200,
+        );
+      }
     }
 
     const retryAfter = allowRequest(requestIp(request));
-    if (retryAfter)
-      return json(
+
+    if (retryAfter) {
+      return NextResponse.json(
         {
           error:
             "Too many enquiries from this connection. Please try again shortly.",
         },
-        429,
+        {
+          status: 429,
+          headers: {
+            "Cache-Control": "no-store",
+            "Retry-After": String(retryAfter),
+          },
+        },
       );
+    }
 
     const result = await prisma.$transaction(async (tx) => {
-      // Cast PostgreSQL's `void` lock return to text so Prisma can deserialize it.
-      await tx.$queryRaw<
-        Array<{ lock_result: string }>
-      >`SELECT pg_advisory_xact_lock(hashtext(${data.phone}))::text AS lock_result`;
+      // Prevent simultaneous submissions for the same phone.
+      await tx.$queryRaw<Array<{ lock_result: string }>>`
+        SELECT pg_advisory_xact_lock(
+          hashtext(${data.phone})
+        )::text AS lock_result
+      `;
 
       if (data.submissionKey) {
         const prior = await tx.inquiry.findUnique({
-          where: { submissionKey: data.submissionKey },
-          select: { id: true, enquiryNumber: true },
+          where: {
+            submissionKey: data.submissionKey,
+          },
+          select: enquirySelect,
         });
-        if (prior) return { kind: "existing" as const, inquiry: prior };
+
+        if (prior) {
+          return {
+            kind: "existing" as const,
+            inquiry: prior,
+          };
+        }
       }
 
       const recent = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT "id" FROM "Inquiry"
+        SELECT "id"
+        FROM "Inquiry"
         WHERE "phone" = ${data.phone}
-          AND "createdAt" >= CURRENT_TIMESTAMP - INTERVAL '30 seconds'
+          AND "createdAt" >=
+            CURRENT_TIMESTAMP - INTERVAL '30 seconds'
         LIMIT 1
       `;
-      if (recent.length) return { kind: "rate-limited" as const };
+
+      if (recent.length) {
+        return {
+          kind: "rate-limited" as const,
+        };
+      }
 
       const inquiry = await tx.inquiry.create({
         data: {
           studentName: data.studentName,
           phone: data.phone,
           serviceRequired: data.serviceRequired,
-          ...(data.submissionKey ? { submissionKey: data.submissionKey } : {}),
+
+          ...(data.submissionKey
+            ? {
+                submissionKey: data.submissionKey,
+              }
+            : {}),
         },
-        select: {
-          id: true,
-          enquiryNumber: true,
-          studentName: true,
-          phone: true,
-          serviceRequired: true,
-          createdAt: true,
-        },
+        select: enquirySelect,
       });
-      return { kind: "created" as const, inquiry };
+
+      return {
+        kind: "created" as const,
+        inquiry,
+      };
     });
 
     if (result.kind === "rate-limited") {
@@ -158,20 +255,13 @@ export async function POST(request: Request) {
       );
     }
 
-    // Send notifications only for genuinely new enquiries.
-    // Duplicate submissions will not send duplicate emails.
+    // Only synchronize genuinely new enquiries.
     if (result.kind === "created") {
-      after(async () => {
-        try {
-          const notificationResult = await sendEnquiryNotifications(
-            result.inquiry,
-          );
-
-          console.info("Enquiry notification completed:", notificationResult);
-        } catch (error) {
-          console.error("Enquiry notification failed:", error);
-        }
+      console.info("[Enquiry] Database save successful", {
+        enquiryNumber: result.inquiry.enquiryNumber,
       });
+
+      scheduleEnquirySync(result.inquiry);
     }
 
     return json(
@@ -189,22 +279,33 @@ export async function POST(request: Request) {
       if (submissionKeyForRetry) {
         try {
           const prior = await prisma.inquiry.findUnique({
-            where: { submissionKey: submissionKeyForRetry },
-            select: { enquiryNumber: true },
+            where: {
+              submissionKey: submissionKeyForRetry,
+            },
+            select: enquirySelect,
           });
-          if (prior)
+
+          if (prior) {
             return json(
-              { success: true, enquiryNumber: prior.enquiryNumber },
+              {
+                success: true,
+                enquiryNumber: prior.enquiryNumber,
+              },
               200,
             );
-        } catch {
-          /* Return the generic server response below. */
+          }
+        } catch (lookupError) {
+          console.error("[Enquiry] Duplicate lookup failed", lookupError);
         }
       }
     }
-    console.error("Public enquiry save failed", error);
+
+    console.error("[Enquiry] Database save failed", error);
+
     return json(
-      { error: "We could not save your enquiry right now. Please try again." },
+      {
+        error: "We could not save your enquiry right now. Please try again.",
+      },
       503,
     );
   }
